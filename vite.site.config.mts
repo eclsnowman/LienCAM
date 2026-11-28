@@ -43,6 +43,8 @@ export function createSiteConfig(options: { strict?: boolean; siteRoot?: string;
   const betaPictures = [
     ['beta-control-gamepad-1680x979.png', 'The gamepad setup panel over the Control screen'],
     ['beta-simulate-knob-1680x979.png', 'Simulate halfway through a 3D finish on the Knob example'],
+    ['beta-toolchange-z-1680x979.png', 'The tool change stop asking for the new tool\'s Z zero before the machine moves'],
+    ['beta-chamfer-auto-1680x979.png', 'A chamfer on a modeled part with its tip offset and cut side picked automatically'],
   ].filter(([name]) => existsSync(join(mediaRoot, name)))
   const frame: Plugin = {
     name: 'liencam-static-site',

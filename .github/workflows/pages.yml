@@ -11,6 +11,11 @@ on:
         description: Release tag to publish (v*)
         required: true
         type: string
+      site_ref:
+        description: Optional branch (for example main) whose site pages and pictures replace the tag's; the browser app still builds from the tag
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -33,14 +38,25 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          SITE_REF: ${{ inputs.site_ref }}
         run: |
           [[ "$RELEASE_TAG" == v* && "$RELEASE_TAG" != */* ]]
           git check-ref-format "refs/tags/$RELEASE_TAG"
+          [[ -z "$SITE_REF" || "$SITE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]
       - name: Check out the release tag
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
           persist-credentials: false
+      # A site-only update: the project pages and their pictures come from a branch, the browser app stays the tag's.
+      - name: Take the site pages from the chosen branch
+        if: github.event_name == 'workflow_dispatch' && inputs.site_ref != ''
+        env:
+          SITE_REF: ${{ inputs.site_ref }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          git fetch --quiet --depth 1 "$REPOSITORY_URL" "refs/heads/$SITE_REF"
+          git checkout FETCH_HEAD -- site vite.site.config.mts docs/media tools/capture/scenes.json
       - name: Set up Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:

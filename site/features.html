@@ -35,7 +35,7 @@
         <li>Combine solids with boolean cuts and joins.</li>
         <li>Loft, Sweep and Boolean show their result live before you apply them.</li>
         <li>Import STEP, IGES and STL parts; export STEP and STL.</li>
-        <li>Make a shop drawing of your part: dimensions that follow the model, hole callouts, balloons and detail views, exported as PDF or DXF.</li>
+        <li>Make a shop drawing of your part: dimensions that follow the model, hole callouts, balloons and detail views, exported as PDF or DXF. Balloons stick to the model face you click and follow it when the model changes.</li>
       </ul>
       <p><a href="https://github.com/eclsnowman/LienCAM/wiki/Model">Learn more about Model</a></p>
     </section>
@@ -85,7 +85,7 @@
         <dt><strong>2D Pocket</strong></dt>
         <dd>Clears a closed region in rings and leaves islands standing. Enters by helix, ramp or plunge, finishes the wall, and offers corner relief and a slower slot feed.</dd>
         <dt><strong>2D Adaptive Clearing</strong></dt>
-        <dd>Roughs a region while holding the side load on the tool near the value you set. Stay-down options keep the cutter down between passes, and a floor finish pass is available.</dd>
+        <dd>Roughs a region while holding the side load on the tool near the value you set. Stay-down options keep the cutter down between passes, moves along a finished wall step aside instead of lifting over the stock, and a floor finish pass is available.</dd>
         <dt><strong>Drill</strong></dt>
         <dd>Drills at the centre of each picked or detected hole. Four cycles: simple, peck, chip break and dwell, with a depth for every hole.</dd>
         <dt><strong>Bore</strong></dt>
@@ -102,6 +102,7 @@
       <ul>
         <li>Feeds and speeds come from your tool library, and you can override them for one operation.</li>
         <li>Set the heights for each operation, and see its toolpath over the part.</li>
+        <li>Pocket and Contour finish with a flat turn away from the wall onto ground already cleared, then lift, instead of lifting straight off the wall.</li>
         <li>Run any operation in the simulator before you cut.</li>
         <li>Post every operation to your controller's G-code dialect.</li>
       </ul>
@@ -139,6 +140,8 @@
       <ul>
         <li>Watch the stock being cut away, move by move.</li>
         <li>See what each tool removed and what is left.</li>
+        <li>Turn on Deviation to see the stock coloured as it is cut: orange where stock is left, green at the part, red where the tool cut into the part. The playbar marks the first gouge.</li>
+        <li>Spheres, cylinders and other curved faces keep their outline in the Wireframe view.</li>
         <li>Catch mistakes on screen instead of in the material.</li>
         <li>Supported: part of the release journey.</li>
       </ul>

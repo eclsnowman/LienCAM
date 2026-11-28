@@ -86,5 +86,6 @@ section + section { border-top: 1px solid var(--border-subtle); padding-block: 4
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
-.beta-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 16px 0; }
+.beta-pictures { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin: 16px 0; }
+@media (max-width: 640px) { .beta-pictures { grid-template-columns: 1fr; } }
 .beta-pictures img { width: 100%; height: auto; border-radius: 6px; }
