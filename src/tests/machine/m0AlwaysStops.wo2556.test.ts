@@ -358,7 +358,7 @@ for (const backend of ['simulator', 'bridge'] as const) for (const route of (bac
   })
 
   it('replays the four-section rehearsal: M0 11, M0 20, the M6 28 hold, then M0 29 stops too', async () => {
-    const text = readFileSync(join(process.cwd(), '.planning/rehearsal-2026-10-04-pin-e2b9ec87e/programs/wo2256-air-two-tools.nc'), 'utf8')
+    const text = readFileSync(join(process.cwd(), 'src/tests/fixtures/gcode/wo2256-air-two-tools.nc'), 'utf8')
     render(createElement(ProgramPanel))
     if (route === 'text') loadMachineProgram('wo2256-air-two-tools.nc', text)
     else expect(loadGcodeTextToolpathProgram('wo2256-air-two-tools.nc', text, { publishListing: true }).ok).toBe(true)

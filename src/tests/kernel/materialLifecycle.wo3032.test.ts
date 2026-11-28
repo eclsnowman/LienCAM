@@ -140,13 +140,21 @@ describe('WO-3032 material lifecycle: replay is the source of truth, the cache o
   })
 
   it('P0: nothing in the app calls the material service (only its own files and tests import it)', () => {
+    // The one app import allowed: the deviation check's cone carving (4347545954, 11-26) reads the
+    // cutter's swept shape from kernel/material/shape - sweepShape is a pure function of the tool's
+    // geometry and holds no material state, so it is not a call into the service. Any other import
+    // of kernel/material from the app (or any other name from shape) still fails here.
+    const ALLOWED: Record<string, RegExp> = {
+      [join('src', 'lib', 'simulation', 'finalStockPlan.ts')]: /^import \{ sweepShape \} from '\.\.\/\.\.\/kernel\/material\/shape'$/,
+    }
     const callers: string[] = []
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const path = join(dir, name)
         if (statSync(path).isDirectory()) { if (path !== join('src', 'tests') && path !== join('src', 'kernel', 'material')) walk(path); continue }
         if (!/\.(ts|tsx|mts)$/.test(name)) continue
-        if (/kernel\/material/.test(readFileSync(path, 'utf8'))) callers.push(path)
+        const lines = readFileSync(path, 'utf8').split(/\r?\n/).filter(line => /kernel\/material/.test(line))
+        if (lines.some(line => !ALLOWED[path]?.test(line.trim()))) callers.push(path)
       }
     }
     walk('src')

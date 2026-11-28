@@ -11,6 +11,15 @@ import { expect, it } from 'vitest'
 import { LAYOUT } from '../../theme/tokens'
 import { withViteCaptureServer } from '../../../tools/capture/lib/provenance.mjs'
 
+// The tab fades over a CSS transition: read its opacity once every running transition has
+// ended (two frames first, so a just-changed hover or focus has started its transition),
+// never after a fixed delay - a slow CI box is still mid-fade at any fixed number of ms.
+const settledOpacity = (locator: import('playwright').Locator) => locator.evaluate(async (el) => {
+  for (let i = 0; i < 2; i++) await new Promise(resolve => requestAnimationFrame(resolve))
+  await Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => undefined)))
+  return getComputedStyle(el).opacity
+})
+
 it('keeps both collapse hit areas outside content and Thread Mill edge controls clickable', async () => {
   await withViteCaptureServer({ port: 4697, repoRoot: path.resolve('.') }, async ({ baseUrl }) => {
     const browser = await chromium.launch({ headless: true })
@@ -47,7 +56,7 @@ it('keeps both collapse hit areas outside content and Thread Mill edge controls 
         await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
         await page.waitForTimeout(200)
         expect(await edge.evaluate(el => getComputedStyle(el).cursor)).toBe('col-resize')
-        expect(await page.getByTestId('ui2-card-properties-fold').evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+        expect(await settledOpacity(page.getByTestId('ui2-card-properties-fold'))).toBe('1')
         await page.screenshot({ path: path.join(dir, 'properties-edge-hover.png') })
         await page.getByTestId('ui2-card-properties-fold').click()
         await page.mouse.move(1, 1)
@@ -60,9 +69,8 @@ it('keeps both collapse hit areas outside content and Thread Mill edge controls 
         const initial = await content.boundingBox()
         if (!initial) throw new Error(`${side} content is missing`)
         await page.mouse.move(initial.x + initial.width / 2, initial.y + initial.height / 2)
-        await page.waitForTimeout(160)
         const fold = page.getByTestId(`ui2-card-${side}-fold`)
-        const quiet = Number(await fold.evaluate(el => getComputedStyle(el).opacity))
+        const quiet = Number(await settledOpacity(fold))
         expect.soft(quiet, `${side}: tab is always present but quiet`).toBeGreaterThan(0)
         expect.soft(quiet).toBeLessThan(1)
         const tab = await fold.boundingBox()
@@ -76,8 +84,7 @@ it('keeps both collapse hit areas outside content and Thread Mill edge controls 
         const edge = page.getByTestId(`ui2-card-${side}-edge`)
         await edge.hover({ position: { x: 2, y: initial.height / 2 } })
         expect.soft(await edge.evaluate(el => getComputedStyle(el).cursor)).toBe('col-resize')
-        await page.waitForTimeout(160)
-        expect.soft(await fold.evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+        expect.soft(await settledOpacity(fold)).toBe('1')
         for (const control of [edge, fold]) {
           const b = await control.boundingBox()
           if (!b) throw new Error('Edge control is missing')
@@ -85,10 +92,9 @@ it('keeps both collapse hit areas outside content and Thread Mill edge controls 
           expect.soft(intersects, `${side}: ${await control.getAttribute('data-testid')} intersects content`).toBe(false)
         }
         await page.mouse.move(initial.x + initial.width / 2, initial.y + initial.height / 2)
-        await page.waitForTimeout(160)
+        await settledOpacity(fold)
         await fold.hover()
-        await page.waitForTimeout(160)
-        expect.soft(await fold.evaluate(el => getComputedStyle(el).opacity), `${side}: tab hover highlights`).toBe('1')
+        expect.soft(await settledOpacity(fold), `${side}: tab hover highlights`).toBe('1')
         expect.soft(await content.boundingBox(), `${side}: hover cannot move content`).toEqual(initial)
         const intercepted = await content.evaluate(root => [...root.querySelectorAll('input, select, button, [role="radio"]')]
           .filter(el => {
@@ -127,8 +133,7 @@ it('keeps both collapse hit areas outside content and Thread Mill edge controls 
           await edge.focus()
           await page.keyboard.press('Tab')
           expect(await fold.evaluate(el => document.activeElement === el), `${side}: Tab reaches fold`).toBe(true)
-          await page.waitForTimeout(160)
-          expect(await fold.evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+          expect(await settledOpacity(fold)).toBe('1')
           await page.keyboard.press(key)
           expect(await slot.getAttribute('data-railed'), `${side}: ${key} folds`).toBe('true')
           await page.getByTestId(side === 'browser' ? 'ui2-rail-button' : 'ui2-card-properties-rail-open').click()

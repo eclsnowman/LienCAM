@@ -2738,6 +2738,11 @@
       "reason": "WO-3416: Public synthetic stock fixture required by the exported deviation-mesh regression; imports only public product code."
     },
     {
+      "action": "include",
+      "path": "src/tests/fixtures/gcode/wo2256-air-two-tools.nc",
+      "reason": "Shard 4 11-28: the M0/M6 stop rehearsal program that m0AlwaysStops replays; it moved here from a private folder so the public run keeps that check."
+    },
+    {
       "action": "exclude",
       "path": "src/tests/machine/gamepadToggleSurvivesModeSwitch.wo3364.test.tsx",
       "reason": "WO-2454: WO-3416 import closure: imports operatorMachineAsTestData, which depends on the excluded private machine seed. Retain in the private suite."
